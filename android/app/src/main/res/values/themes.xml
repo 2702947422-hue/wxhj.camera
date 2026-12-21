@@ -1,0 +1,6 @@
+<resources>
+    <style name="Theme.Camera" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@android:color/black</item>
+    </style>
+    <color name="icon_background">#181A1E</color>
+</resources>

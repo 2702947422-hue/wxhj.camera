@@ -1,0 +1,19 @@
+.DS_Store
+
+# Xcode
+xcuserdata/
+DerivedData/
+*.ipa
+*.xcarchive
+
+# Android
+.gradle/
+.kotlin/
+.idea/
+build/
+local.properties
+*.iml
+*.apk
+*.aab
+*.jks
+*.keystore
