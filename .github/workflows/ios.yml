@@ -1,0 +1,58 @@
+name: iOS
+
+on:
+  push:
+    branches: [main]
+    paths: ["ios/**", ".github/workflows/ios.yml"]
+  pull_request:
+    paths: ["ios/**", ".github/workflows/ios.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: 编译和测试
+    runs-on: macos-15
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: ios
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 查看 Xcode 版本
+        run: xcodebuild -version
+
+      # 不签名，只确认真机版本能编译。
+      - name: 编译真机版本
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            -project WXHJCamera.xcodeproj -scheme WXHJCamera \
+            -configuration Release -destination 'generic/platform=iOS' \
+            -derivedDataPath build CODE_SIGNING_ALLOWED=NO 2>&1 | tee device.log
+
+      - name: 在模拟器上跑测试
+        if: ${{ !cancelled() }}
+        run: |
+          set -o pipefail
+          device=$(xcrun simctl list devices available | grep -m1 -oE 'iPhone[^(]*\([0-9A-F-]{36}\)' | grep -oE '[0-9A-F-]{36}')
+          xcodebuild test \
+            -project WXHJCamera.xcodeproj -scheme WXHJCamera \
+            -destination "id=$device" -derivedDataPath build 2>&1 | tee test.log
+
+      # 把报错整理到运行结果页，不用翻完整日志。
+      - name: 汇总报错
+        if: failure()
+        run: |
+          grep -hE 'error:|fatal error|failed:' device.log test.log 2>/dev/null \
+            | sed "s#$GITHUB_WORKSPACE/##" | sort -u > errors.txt || true
+          { echo '### 报错'; echo '```'; head -80 errors.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          paste -sd '~' <(head -60 errors.txt) | sed 's/%/%25/g; s/~/%0A/g; s/^/::error title=iOS 编译或测试失败::/'
