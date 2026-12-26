@@ -270,10 +270,16 @@ private fun ShutterRow(
                 Modifier
                     .size(52.dp)
                     .clip(RoundedCornerShape(8.dp))
-                    .background(Color.White.copy(alpha = 0.1f)),
+                    .background(Color.White.copy(alpha = 0.1f))
+                    .clickable(
+                        enabled = state.hasPhoto,
+                        role = Role.Button,
+                        onClick = actions::openLatestPhoto,
+                    )
+                    .semantics { contentDescription = "查看照片" },
             ) {
                 state.thumbnail?.let {
-                    Image(it, "刚拍的照片", Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                    Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                 }
             }
         }

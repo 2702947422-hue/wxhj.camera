@@ -2,14 +2,12 @@ package com.wxhj.camera.camera
 
 import android.content.ContentValues
 import android.content.Context
-import android.graphics.ImageFormat
 import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraMetadata
 import android.hardware.camera2.CaptureRequest
 import android.hardware.camera2.CaptureResult
 import android.hardware.camera2.TotalCaptureResult
-import android.net.Uri
 import android.os.SystemClock
 import android.provider.MediaStore
 import android.util.Size
@@ -35,7 +33,6 @@ import androidx.camera.lifecycle.awaitInstance
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
-import com.wxhj.camera.R
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -51,6 +48,7 @@ class CameraController(
     private val context: Context,
     private val analyzer: ImageAnalysis.Analyzer,
     private val analysisExecutor: Executor,
+    private val photos: PhotoStore,
     /** 自动曝光时系统实际使用的 ISO 和快门（秒）。 */
     private val onExposure: (iso: Double, shutter: Double) -> Unit,
 ) {
@@ -249,14 +247,14 @@ class CameraController(
     // endregion
     // region 拍照
 
-    /** 照片存进系统相册。onSaved 给出能直接预览的那张，只拍 RAW 时是 DNG。 */
-    fun capture(useFlash: Boolean, onSaved: (Uri?) -> Unit, onError: (String) -> Unit) {
+    /** 照片存进系统相册。 */
+    fun capture(useFlash: Boolean, onSaved: () -> Unit, onError: (String) -> Unit) {
         val capture = imageCapture ?: return onError("相机还没准备好，请稍等一下")
         capture.flashMode = if (useFlash) ImageCapture.FLASH_MODE_ON else ImageCapture.FLASH_MODE_OFF
 
         val name = "IMG_" + SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date())
         val jpeg = outputOptions(name, "image/jpeg")
-        val raw = outputOptions(name, "image/x-adobe-dng")
+        val raw = outputOptions(name, PhotoStore.RAW_MIME_TYPE)
         val format = capture.outputFormat
         val callback = SaveCallback(
             expectedFiles = if (format == ImageCapture.OUTPUT_FORMAT_RAW_JPEG) 2 else 1,
@@ -274,7 +272,7 @@ class CameraController(
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, name)
             put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
-            put(MediaStore.MediaColumns.RELATIVE_PATH, "Pictures/" + context.getString(R.string.app_name))
+            put(MediaStore.MediaColumns.RELATIVE_PATH, photos.folder)
         }
         return ImageCapture.OutputFileOptions.Builder(
             context.contentResolver,
@@ -286,19 +284,17 @@ class CameraController(
     /** RAW + JPEG 时系统会回调两次，两张都存好才算拍完。 */
     private class SaveCallback(
         private val expectedFiles: Int,
-        private val onSaved: (Uri?) -> Unit,
+        private val onSaved: () -> Unit,
         private val onError: (String) -> Unit,
     ) : ImageCapture.OnImageSavedCallback {
         private var savedFiles = 0
-        private var preview: Uri? = null
         private var isFinished = false
 
         override fun onImageSaved(results: ImageCapture.OutputFileResults) {
             savedFiles++
-            if (preview == null || results.imageFormat == ImageFormat.JPEG) preview = results.savedUri
             if (savedFiles >= expectedFiles && !isFinished) {
                 isFinished = true
-                onSaved(preview)
+                onSaved()
             }
         }
 

@@ -12,6 +12,7 @@ data class CameraUiState(
     val capabilities: CameraCapabilities = CameraCapabilities(),
     val quarterTurns: Int = 0,
     val isCapturing: Boolean = false,
+    val hasPhoto: Boolean = false,
     val thumbnail: ImageBitmap? = null,
     val message: String? = null,
 
@@ -61,5 +62,6 @@ interface CameraActions {
     fun setWhiteBalance(value: WhiteBalance)
     fun resetToAuto(parameter: ProParameter)
     fun capture()
+    fun openLatestPhoto()
     fun dismissMessage()
 }

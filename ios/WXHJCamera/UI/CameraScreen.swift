@@ -33,6 +33,11 @@ struct CameraScreen: View {
             default: break
             }
         }
+        .fullScreenCover(isPresented: $model.isViewingPhoto) {
+            if let photo = model.latestPhoto {
+                PhotoViewer(image: photo) { model.isViewingPhoto = false }
+            }
+        }
         .alert("提示", isPresented: isShowingError) {
             Button("知道了", role: .cancel) {}
         } message: {
@@ -177,7 +182,10 @@ struct CameraScreen: View {
 
     private var shutterRow: some View {
         HStack {
-            thumbnail.frame(maxWidth: .infinity)
+            Button { model.isViewingPhoto = true } label: { thumbnail }
+                .disabled(model.latestPhoto == nil || model.isCapturing)
+                .accessibilityLabel("查看照片")
+                .frame(maxWidth: .infinity)
 
             Button { model.capture() } label: {
                 ZStack {
@@ -212,7 +220,6 @@ struct CameraScreen: View {
         }
         .frame(width: 52, height: 52)
         .clipShape(RoundedRectangle(cornerRadius: 8))
-        .accessibilityHidden(true)
     }
 }
 

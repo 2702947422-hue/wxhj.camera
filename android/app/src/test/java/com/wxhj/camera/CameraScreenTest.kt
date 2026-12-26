@@ -115,6 +115,19 @@ class CameraScreenTest {
     }
 
     @Test
+    fun tappingThumbnailOpensPhoto() {
+        show(state.copy(hasPhoto = true))
+        compose.onNodeWithContentDescription("查看照片").performClick()
+        assertEquals(listOf("open photo"), actions.log)
+    }
+
+    @Test
+    fun thumbnailIsDisabledWithoutPhotos() {
+        show(state)
+        compose.onNodeWithContentDescription("查看照片").assertIsNotEnabled()
+    }
+
+    @Test
     fun shutterIsLockedWhileCapturing() {
         show(state.copy(isCapturing = true))
         compose.onNodeWithContentDescription("拍照").assertIsNotEnabled()
@@ -139,6 +152,7 @@ private class RecordingActions : CameraActions {
     override fun setWhiteBalance(value: WhiteBalance) = record("whiteBalance $value")
     override fun resetToAuto(parameter: ProParameter) = record("auto $parameter")
     override fun capture() = record("capture")
+    override fun openLatestPhoto() = record("open photo")
     override fun dismissMessage() = record("dismiss")
 
     private fun record(entry: String) {

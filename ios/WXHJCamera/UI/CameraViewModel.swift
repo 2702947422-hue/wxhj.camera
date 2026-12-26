@@ -35,6 +35,19 @@ final class CameraViewModel: ObservableObject {
     @Published private(set) var quarterTurns = 0
     @Published private(set) var isCapturing = false
     @Published private(set) var thumbnail: UIImage?
+    /// 这次打开 App 后最近拍的一张，用来全屏查看。
+    @Published private(set) var latestPhoto: UIImage?
+    /// 查看照片时暂停取景和语音，关掉后恢复。
+    @Published var isViewingPhoto = false {
+        didSet {
+            guard isViewingPhoto != oldValue else { return }
+            if isViewingPhoto {
+                stop()
+            } else {
+                Task { await start() }
+            }
+        }
+    }
     @Published var errorMessage: String?
 
     // 指导
@@ -109,7 +122,7 @@ final class CameraViewModel: ObservableObject {
         if access != .granted {
             access = await AVCaptureDevice.requestAccess(for: .video) ? .granted : .denied
         }
-        guard access == .granted else { return }
+        guard access == .granted, !isViewingPhoto else { return }
 
         if currentLens == nil, lenses.isEmpty {
             lenses = LensOption.backLenses()
@@ -341,6 +354,8 @@ final class CameraViewModel: ObservableObject {
             let photo = try result.get()
             try await PhotoSaver.save(photo)
             if let data = photo.processed ?? photo.raw, let image = UIImage(data: data) {
+                let preview = await image.byPreparingThumbnail(ofSize: PhotoPreview.size(for: image.size))
+                latestPhoto = preview ?? image
                 thumbnail = await image.byPreparingThumbnail(ofSize: CGSize(width: 160, height: 160))
             }
         } catch {

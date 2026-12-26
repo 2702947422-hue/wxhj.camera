@@ -1,9 +1,8 @@
 package com.wxhj.camera.ui
 
 import android.app.Application
-import android.net.Uri
+import android.content.ActivityNotFoundException
 import android.os.SystemClock
-import android.util.Size
 import androidx.camera.view.PreviewView
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -20,6 +19,7 @@ import com.wxhj.camera.camera.CameraController
 import com.wxhj.camera.camera.CameraUnavailableException
 import com.wxhj.camera.camera.ManualExposure
 import com.wxhj.camera.camera.ManualSettings
+import com.wxhj.camera.camera.PhotoStore
 import com.wxhj.camera.camera.WhiteBalance
 import com.wxhj.camera.composition.AdviceKind
 import com.wxhj.camera.composition.AdviceStabilizer
@@ -33,7 +33,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.IOException
 import java.util.concurrent.Executors
 
 class CameraViewModel(application: Application) : AndroidViewModel(application), CameraActions {
@@ -53,7 +52,8 @@ class CameraViewModel(application: Application) : AndroidViewModel(application),
     private val analyzer = SceneAnalyzer(analysisExecutor) { findings ->
         mainExecutor.execute { onFindings(findings) }
     }
-    private val controller = CameraController(application, analyzer, analysisExecutor, ::onExposure)
+    private val photos = PhotoStore(application)
+    private val controller = CameraController(application, analyzer, analysisExecutor, photos, ::onExposure)
     private val motion = MotionMonitor(application, ::onAttitude)
     private val voice = VoiceCoach(application) {
         show("手机上没有中文语音，提示只会显示在屏幕上。可以到系统设置的“文字转语音”里安装")
@@ -64,6 +64,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application),
     private var owner: LifecycleOwner? = null
     private var previewView: PreviewView? = null
     private var bindJob: Job? = null
+    private var latestPhoto: PhotoStore.Photo? = null
 
     // region 生命周期
 
@@ -80,7 +81,10 @@ class CameraViewModel(application: Application) : AndroidViewModel(application),
         previewView = null
     }
 
-    fun onStart() = motion.start()
+    fun onStart() {
+        motion.start()
+        refreshLatestPhoto()
+    }
 
     fun onStop() {
         motion.stop()
@@ -265,9 +269,9 @@ class CameraViewModel(application: Application) : AndroidViewModel(application),
         voice.stop()
         controller.capture(
             useFlash = state.isFlashOn && state.isFlashAvailable,
-            onSaved = { uri ->
+            onSaved = {
                 state = state.copy(isCapturing = false)
-                if (uri != null) loadThumbnail(uri)
+                refreshLatestPhoto()
             },
             onError = { message ->
                 state = state.copy(isCapturing = false)
@@ -276,17 +280,21 @@ class CameraViewModel(application: Application) : AndroidViewModel(application),
         )
     }
 
-    private fun loadThumbnail(uri: Uri) {
+    /** 每次回到 App 都重新查一遍，因为照片可能在相册里被删掉了。 */
+    private fun refreshLatestPhoto() {
         viewModelScope.launch {
-            val bitmap = withContext(Dispatchers.IO) {
-                try {
-                    getApplication<Application>().contentResolver.loadThumbnail(uri, Size(160, 160), null)
-                } catch (_: IOException) {
-                    // 照片已经存好了，只是缩略图没生成，不用打扰用户。
-                    null
-                }
-            }
-            if (bitmap != null) state = state.copy(thumbnail = bitmap.asImageBitmap())
+            val photo = withContext(Dispatchers.IO) { photos.latest() }
+            latestPhoto = photo
+            state = state.copy(hasPhoto = photo != null, thumbnail = photo?.thumbnail?.asImageBitmap())
+        }
+    }
+
+    override fun openLatestPhoto() {
+        val photo = latestPhoto ?: return
+        try {
+            getApplication<Application>().startActivity(photos.viewIntent(photo))
+        } catch (_: ActivityNotFoundException) {
+            show("没有找到能打开照片的应用。照片已经存好，在“${photos.folder}”文件夹里")
         }
     }
 
