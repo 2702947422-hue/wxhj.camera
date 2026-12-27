@@ -143,6 +143,75 @@ final class CompositionEngineTests: XCTestCase {
         XCTAssertEqual(kind(SceneObservation(), goal: .fullBody), .findSubject)
     }
 
+    // MARK: 夜景
+
+    private func light(_ mean: Double) -> LightReading {
+        LightReading(mean: mean, highlightClip: 0, faceMean: nil, histogram: [])
+    }
+
+    func testNightAcceptsDarkScenes() {
+        XCTAssertEqual(kind(SceneObservation(people: [goodFullBody], light: light(0.06)), goal: .night), .perfect)
+        XCTAssertEqual(kind(SceneObservation(people: [goodFullBody], light: light(0.01)), goal: .night), .moreLight)
+    }
+
+    func testNightNeedsASteadyHand() {
+        let shaky = SceneObservation(people: [goodFullBody], shake: 9)
+        XCTAssertEqual(kind(shaky, goal: .night), .holdSteady)
+        XCTAssertEqual(kind(shaky), .perfect)
+        XCTAssertEqual(kind(SceneObservation(people: [goodFullBody], shake: 1.5), goal: .night), .perfect)
+    }
+
+    // MARK: 合影
+
+    func testGroupStandsCloseTogether() {
+        func group(_ positions: Double...) -> AdviceKind {
+            let people = positions.map { person(top: 0.3, bottom: 0.95, midX: $0, width: 0.2, head: 0.1, feet: true) }
+            return kind(SceneObservation(people: people), goal: .group)
+        }
+        XCTAssertEqual(group(0.25, 0.5, 0.75), .perfect)
+        XCTAssertEqual(group(0.2, 0.8), .gather)
+        XCTAssertEqual(group(0.1, 0.35, 0.6), .stepBack)
+        XCTAssertEqual(group(0.5), .findSubject)
+    }
+
+    // MARK: 抓拍
+
+    func testActionOnlyFixesBigProblems() {
+        let offCenter = NormRect(minX: 0.15, minY: 0.3, maxX: 0.55, maxY: 0.7)
+        let atEdge = NormRect(minX: 0, minY: 0.3, maxX: 0.3, maxY: 0.7)
+        let huge = NormRect(minX: 0.05, minY: 0.05, maxX: 0.95, maxY: 0.95)
+        XCTAssertEqual(kind(SceneObservation(salient: offCenter, tiltDegrees: 8), goal: .action), .perfect)
+        XCTAssertEqual(kind(SceneObservation(salient: atEdge), goal: .action), .aimLeft)
+        XCTAssertEqual(kind(SceneObservation(salient: huge), goal: .action), .stepBack)
+        XCTAssertEqual(kind(SceneObservation(salient: offCenter, light: light(0.18)), goal: .action), .moreLight)
+    }
+
+    // MARK: 建筑
+
+    func testBuildingsNeedALevelPhone() {
+        func building(pitch: Double, tilt: Double = 0) -> AdviceKind {
+            kind(SceneObservation(tiltDegrees: tilt, pitchDegrees: pitch), goal: .architecture)
+        }
+        XCTAssertEqual(building(pitch: 20), .aimDown)
+        XCTAssertEqual(building(pitch: -10), .aimUp)
+        XCTAssertEqual(building(pitch: 0, tilt: 2), .turnLeft)
+        XCTAssertEqual(building(pitch: 2, tilt: 1), .perfect)
+    }
+
+    // MARK: 俯拍
+
+    func testFlatLayLooksStraightDown() {
+        func flat(_ subject: NormRect?, pitch: Double = -88) -> AdviceKind {
+            kind(SceneObservation(salient: subject, pitchDegrees: pitch), goal: .flatLay)
+        }
+        let page = NormRect(minX: 0.15, minY: 0.15, maxX: 0.85, maxY: 0.85)
+        XCTAssertEqual(flat(page, pitch: -60), .layFlat)
+        XCTAssertEqual(flat(page), .perfect)
+        XCTAssertEqual(flat(NormRect(minX: 0.4, minY: 0.4, maxX: 0.6, maxY: 0.6)), .moveCloser)
+        XCTAssertEqual(flat(NormRect(minX: 0.2, minY: 0, maxX: 0.8, maxY: 0.5)), .aimUp)
+        XCTAssertEqual(flat(nil), .findSubject)
+    }
+
     // MARK: 回差
 
     func testAdviceIsHeldUntilClearlyFixed() {
@@ -175,6 +244,14 @@ final class AdviceStabilizerTests: XCTestCase {
         XCTAssertEqual(early?.advice.kind, .stepBack)
         XCTAssertEqual(early?.shouldSpeak, false)
         XCTAssertEqual(stabilizer.update(back, now: 3.5)?.shouldSpeak, true)
+    }
+
+    func testStaysQuietWhileTheModeIsExplained() {
+        var stabilizer = AdviceStabilizer()
+        stabilizer.holdSpeech(now: 0, seconds: 5)
+        _ = stabilizer.update(closer, now: 0)
+        XCTAssertEqual(stabilizer.update(closer, now: 4)?.shouldSpeak, false)
+        XCTAssertEqual(stabilizer.update(closer, now: 5.5)?.shouldSpeak, true)
     }
 
     func testStopsNaggingAfterThreeTimes() {

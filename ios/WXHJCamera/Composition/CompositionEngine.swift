@@ -2,7 +2,7 @@ import Foundation
 
 /// 看一帧画面，给出当前最该做的一个调整。
 ///
-/// 顺序是先大动作后小动作：光线 → 远近 → 手机高度 → 上下 → 左右 → 水平。
+/// 顺序是先大动作后小动作：光线 → 远近 → 手机高度 → 上下 → 左右 → 水平 → 拿稳。
 /// 一次只说一件事，否则新手会手忙脚乱。
 struct CompositionEngine {
     var goal: ShootingGoal = .auto
@@ -20,22 +20,59 @@ struct CompositionEngine {
             framing = sceneryAdvice(scene, check)
         case .food:
             framing = foodAdvice(scene, check)
+        case .architecture:
+            framing = architectureAdvice(scene, check)
+        case .flatLay:
+            framing = flatLayAdvice(scene, check)
+        case .action:
+            framing = actionAdvice(scene, check)
+        case .group:
+            framing = groupAdvice(scene, check)
+        case .night where scene.people.isEmpty:
+            framing = sceneryAdvice(scene, check)
         case .auto where scene.people.isEmpty:
             framing = objectAdvice(scene, check)
-        case .auto, .fullBody, .halfBody, .closeUp:
+        case .auto, .night, .fullBody, .halfBody, .closeUp:
             framing = portraitAdvice(scene, check)
         }
         if let framing { return framing }
 
-        if let advice = tiltAdvice(scene, check) { return advice }
-        return Advice(kind: .perfect, spoken: "很好，别动，拍！", reason: "构图到位了")
+        // 抓拍时来不及摆正，歪一点反而有动感。
+        if goal != .action, let advice = tiltAdvice(scene, check) { return advice }
+        if let advice = steadyAdvice(scene, check) { return advice }
+        return perfect
+    }
+
+    private var perfect: Advice {
+        switch goal {
+        case .night:
+            return Advice(kind: .perfect, spoken: "很好，按快门，拿稳别动", reason: "拍完之前手机不要动，照片才清楚")
+        case .group:
+            return Advice(kind: .perfect, spoken: "很好，按快门开始倒计时", reason: "人都站好了")
+        case .action:
+            return Advice(kind: .perfect, spoken: "很好，等精彩的瞬间就按", reason: "提前一点点按，比较容易抓到")
+        default:
+            return Advice(kind: .perfect, spoken: "很好，别动，拍！", reason: "构图到位了")
+        }
+    }
+
+    private func steadyAdvice(_ scene: SceneObservation, _ check: Threshold) -> Advice? {
+        guard goal == .night, let shake = scene.shake,
+              check.above(shake, 5, .holdSteady, slack: 2) else { return nil }
+        return Advice(kind: .holdSteady, spoken: "拿稳一点，手肘夹紧身体", reason: "靠着墙或栏杆会更稳，晚上手一抖就糊")
     }
 
     // MARK: - 光线
 
     private func lightAdvice(_ scene: SceneObservation, _ check: Threshold) -> Advice? {
         guard let light = scene.light else { return nil }
-        if check.below(light.mean, 0.12, .moreLight, slack: 0.02) {
+        if goal == .night {
+            if check.below(light.mean, 0.02, .moreLight, slack: 0.01) {
+                return Advice(kind: .moreLight, spoken: "几乎全黑了，找一点灯光", reason: "夜景也需要一点光，路灯、橱窗都可以")
+            }
+        } else if goal == .action, check.below(light.mean, 0.22, .moreLight, slack: 0.03) {
+            return Advice(kind: .moreLight, spoken: "光线不够，去亮一点的地方", reason: "光线暗，快门快不起来，动作会糊")
+        } else if check.below(light.mean, 0.12, .moreLight, slack: 0.02) {
             return Advice(kind: .moreLight, spoken: "太暗了，找个亮一点的地方", reason: "光线不足，照片会糊、会有噪点")
         }
         if check.above(light.highlightClip, 0.30, .tooBright, slack: 0.05) {
@@ -66,7 +103,7 @@ struct CompositionEngine {
     }
 
     private func resolvedShot(_ person: PersonObservation) -> ShootingGoal {
-        guard goal == .auto else { return goal }
+        if goal == .fullBody || goal == .halfBody || goal == .closeUp { return goal }
         if person.headHeight < 0.15 { return .fullBody }
         return person.headHeight < 0.32 ? .halfBody : .closeUp
     }
@@ -197,7 +234,105 @@ struct CompositionEngine {
         )
     }
 
-    // MARK: - 风景、美食、静物
+    // MARK: - 合影、抓拍
+
+    private func groupAdvice(_ scene: SceneObservation, _ check: Threshold) -> Advice? {
+        guard let main = scene.people.max(by: { $0.headHeight < $1.headHeight }) else {
+            return Advice(kind: .findSubject, spoken: "没看到人，让大家站进画面", reason: "先让所有人都出现在画面里")
+        }
+        let group = scene.people.filter { $0.headHeight >= main.headHeight * 0.5 }
+        guard group.count > 1 else {
+            return Advice(kind: .findSubject, spoken: "只看到一个人，让大家都站进来", reason: "别被前面的人挡住脸")
+        }
+        let bounds = group.dropFirst().reduce(group[0].box) { $0.union($1.box) }
+
+        if check.below(min(bounds.minX, 1 - bounds.maxX), 0.03, .stepBack, slack: 0.02) {
+            return Advice(kind: .stepBack, spoken: "退后一点，别切掉边上的人", reason: "两边都留一点空，边上的人才不会变形")
+        }
+        if check.above(widestSpacing(group), 4.5, .gather, slack: 0.5) {
+            return Advice(kind: .gather, spoken: "大家靠近一点，别留空隙", reason: "肩膀挨着肩膀，看起来才亲近")
+        }
+        if check.below(main.headHeight, 0.07, .moveCloser, slack: 0.01) {
+            return Advice(kind: .moveCloser, spoken: "走近一点，脸太小了", reason: "合影最重要的是看清每张脸")
+        }
+        if let pitch = scene.pitchDegrees {
+            if check.below(pitch, -15, .lowerPhone, slack: 4) {
+                return Advice(kind: .lowerPhone, spoken: "低一点，和大家眼睛一样高", reason: "平视最自然，前后排不会差太多")
+            }
+            if check.above(pitch, 12, .raisePhone, slack: 4) {
+                return Advice(kind: .raisePhone, spoken: "高一点，和大家眼睛一样高", reason: "从下往上拍，后排的脸会被挡住")
+            }
+        }
+        if check.below(bounds.minY, 0.05, .aimUp, slack: 0.02) {
+            return Advice(kind: .aimUp, spoken: "镜头往上抬一点，头顶留点空", reason: "头顶顶到边，画面会很压抑")
+        }
+        if check.above(bounds.minY, 0.35, .aimDown, slack: 0.04) {
+            return Advice(kind: .aimDown, spoken: "镜头往下一点，头顶太空了", reason: "少拍天花板，多留给人")
+        }
+        return aimAdvice(from: bounds.midX, to: 0.5, tolerance: 0.09, reason: "合影时，让大家站在画面中间", check)
+    }
+
+    /// 相邻两个人隔多远，用头高作单位。肩并肩大约是 2.5。
+    private func widestSpacing(_ group: [PersonObservation]) -> Double {
+        let centers = group.map(\.box.midX).sorted()
+        let widest = zip(centers.dropFirst(), centers).map { $0 - $1 }.max() ?? 0
+        let heads = group.map(\.headHeight).reduce(0, +)
+        return widest * Double(group.count) / heads
+    }
+
+    // 主角一直在动，只提醒大问题，不要求位置精确。
+    private func actionAdvice(_ scene: SceneObservation, _ check: Threshold) -> Advice? {
+        let person = scene.people.max { $0.headHeight < $1.headHeight }
+        guard let subject = person?.box ?? scene.salient else {
+            return Advice(kind: .findSubject, spoken: "把主角放进画面", reason: "镜头跟着主角一起动")
+        }
+        if check.above(max(subject.width, subject.height), 0.85, .stepBack, slack: 0.05) {
+            return Advice(kind: .stepBack, spoken: "退后一点，给动作留点空间", reason: "主角一动就容易跑出画面")
+        }
+        if check.below(subject.area, 0.03, .moveCloser, slack: 0.01) {
+            return Advice(kind: .moveCloser, spoken: "走近一点，主角有点小", reason: "主角太小，动作就看不清了")
+        }
+        return aimAdvice(from: subject.midX, to: 0.5, tolerance: 0.22, reason: "镜头跟着主角走，别让主角跑到边上", check)
+    }
+
+    // MARK: - 风景、建筑、美食、俯拍、静物
+
+    private func architectureAdvice(_ scene: SceneObservation, _ check: Threshold) -> Advice? {
+        if let advice = tiltAdvice(scene, check, limit: 1.5) { return advice }
+        if let pitch = scene.pitchDegrees {
+            if check.above(pitch, 6, .aimDown, slack: 2) {
+                return Advice(kind: .aimDown, spoken: "镜头放平，别往上仰", reason: "仰着拍，楼会往后倒；拍不全就退后几步")
+            }
+            if check.below(pitch, -6, .aimUp, slack: 2) {
+                return Advice(kind: .aimUp, spoken: "镜头抬平，别往下压", reason: "手机竖直，楼的边线才是直的")
+            }
+        }
+        guard let subject = scene.salient, subject.width < 0.6 else { return nil }
+        return thirdsAdvice(subject, check)
+    }
+
+    private func flatLayAdvice(_ scene: SceneObservation, _ check: Threshold) -> Advice? {
+        if let pitch = scene.pitchDegrees, check.above(pitch, -80, .layFlat, slack: 3) {
+            return Advice(kind: .layFlat, spoken: "手机再放平一点，正对下面", reason: "和桌面平行，四条边才是直的")
+        }
+        guard let subject = scene.salient else {
+            return Advice(kind: .findSubject, spoken: "把要拍的东西放进画面", reason: "先让主角出现在画面里")
+        }
+        if check.below(subject.area, 0.20, .moveCloser, slack: 0.04) {
+            return Advice(kind: .moveCloser, spoken: "拿近一点，东西有点小", reason: "占满大半个画面，细节才清楚")
+        }
+        if check.above(subject.area, 0.90, .stepBack, slack: 0.04) {
+            return Advice(kind: .stepBack, spoken: "拿高一点，四边留点空", reason: "四边都要拍进来，别切掉角")
+        }
+        // 手机朝下时，画面上方就是用户的前方。
+        if check.below(subject.midY, 0.38, .aimUp, slack: 0.03) {
+            return Advice(kind: .aimUp, spoken: "手机往前移一点", reason: "东西放在正中间")
+        }
+        if check.above(subject.midY, 0.62, .aimDown, slack: 0.03) {
+            return Advice(kind: .aimDown, spoken: "手机往后移一点", reason: "东西放在正中间")
+        }
+        return aimAdvice(from: subject.midX, to: 0.5, tolerance: 0.12, reason: "东西放在正中间", check)
+    }
 
     private func sceneryAdvice(_ scene: SceneObservation, _ check: Threshold) -> Advice? {
         // 拍风景时水平线最显眼，所以先摆正。

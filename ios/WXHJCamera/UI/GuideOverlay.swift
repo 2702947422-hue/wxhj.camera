@@ -7,6 +7,8 @@ struct GuideOverlay: View {
     let advice: Advice?
     let isGridOn: Bool
     let quarterTurns: Int
+    let countdown: Int?
+    let note: String?
     @ObservedObject var motion: MotionMonitor
 
     var body: some View {
@@ -28,6 +30,13 @@ struct GuideOverlay: View {
                     }
                     .padding(12)
                 }
+                if let countdown {
+                    Text("\(countdown)")
+                        .font(.system(size: 120, weight: .bold))
+                        .foregroundStyle(Color.white)
+                        .shadow(color: .black, radius: 12)
+                }
+                if let note { NoteBubble(text: note) }
             }
             .frame(
                 width: isSideways ? size.height : size.width,
@@ -38,6 +47,27 @@ struct GuideOverlay: View {
         }
         .allowsHitTesting(false)
         .animation(.easeOut(duration: 0.2), value: advice)
+    }
+}
+
+/// 画面下方的一行字：模式说明或拍摄进度。
+private struct NoteBubble: View {
+    let text: String
+
+    var body: some View {
+        VStack {
+            Spacer()
+            Text(text)
+                .font(.subheadline)
+                .multilineTextAlignment(.center)
+                .foregroundStyle(Color.white)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(Color.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 12))
+        }
+        .padding(.horizontal, 12)
+        // 下面留给镜头按钮。
+        .padding(.bottom, 64)
     }
 }
 
@@ -108,7 +138,8 @@ private struct AdviceArrow: View {
         case .stepBack: return "minus.magnifyingglass"
         case .turnLeft: return "rotate.left"
         case .turnRight: return "rotate.right"
-        case .findSubject, .moreLight, .tooBright, .backlit, .perfect: return nil
+        case .findSubject, .moreLight, .tooBright, .backlit, .gather, .layFlat, .holdSteady, .perfect:
+            return nil
         }
     }
 

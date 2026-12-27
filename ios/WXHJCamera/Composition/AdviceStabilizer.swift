@@ -45,6 +45,11 @@ struct AdviceStabilizer {
         return Output(advice: current, shouldSpeak: speak, changed: changed)
     }
 
+    /// 正在说别的话，这几秒先不要插嘴。
+    mutating func holdSpeech(now: TimeInterval, seconds: TimeInterval) {
+        lastSpokenAt = now + seconds - minimumGap
+    }
+
     mutating func reset() {
         current = nil
         candidate = nil

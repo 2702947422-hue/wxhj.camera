@@ -7,6 +7,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,6 +20,9 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
@@ -52,6 +56,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.wxhj.camera.R
 import com.wxhj.camera.composition.AdviceKind
+import com.wxhj.camera.composition.CaptureStyle
 import com.wxhj.camera.composition.ShootingGoal
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
@@ -115,7 +120,19 @@ private fun TopBar(state: CameraUiState, actions: CameraActions) {
                 onToggle = actions::toggleFlash,
             )
         }
-        if (state.capabilities.supportsRaw) {
+        if (state.goal.style == CaptureStyle.TIMER) {
+            Box(
+                Modifier
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .clickable(role = Role.Button, onClick = actions::toggleTimer)
+                    .semantics { contentDescription = "倒计时 ${state.timerSeconds} 秒" },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("${state.timerSeconds}秒", color = Accent, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+        if (state.isRawAvailable) {
             Box(
                 Modifier
                     .size(48.dp)
@@ -172,7 +189,16 @@ private fun Viewfinder(
                     }
                 },
         )
-        GuideOverlay(state.advice, state.isGridOn, state.quarterTurns, tilt, Modifier.fillMaxSize())
+        if (state.isCapturing) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.4f)))
+        GuideOverlay(
+            advice = state.advice,
+            isGridOn = state.isGridOn,
+            quarterTurns = state.quarterTurns,
+            tilt = tilt,
+            modifier = Modifier.fillMaxSize(),
+            countdown = state.countdown,
+            note = state.note,
+        )
 
         focusPoint?.let { point ->
             Box(
@@ -194,7 +220,6 @@ private fun Viewfinder(
                 modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp),
             )
         }
-        if (state.isCapturing) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.4f)))
     }
 }
 
@@ -231,15 +256,19 @@ private fun zoomText(value: Float): String {
 
 @Composable
 private fun GoalPicker(selected: ShootingGoal, onSelect: (ShootingGoal) -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp)) {
         ShootingGoal.entries.forEach { goal ->
             val isSelected = goal == selected
+            val requester = remember { BringIntoViewRequester() }
+            LaunchedEffect(isSelected) {
+                if (isSelected) requester.bringIntoView()
+            }
             Box(
                 Modifier
-                    .weight(1f)
+                    .bringIntoViewRequester(requester)
                     .clip(RoundedCornerShape(8.dp))
                     .selectable(isSelected, role = Role.Tab) { onSelect(goal) }
-                    .padding(vertical = 13.dp),
+                    .padding(horizontal = 12.dp, vertical = 13.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
@@ -293,9 +322,16 @@ private fun ShutterRow(
                     role = Role.Button,
                     onClick = actions::capture,
                 )
-                .semantics { contentDescription = "拍照" }
-                .padding(8.dp)
-                .background(if (state.advice?.kind == AdviceKind.PERFECT) Good else Color.White, CircleShape),
+                .semantics { contentDescription = if (state.countdown == null) "拍照" else "取消倒计时" }
+                .then(
+                    if (state.countdown == null) {
+                        Modifier
+                            .padding(8.dp)
+                            .background(if (state.advice?.kind == AdviceKind.PERFECT) Good else Color.White, CircleShape)
+                    } else {
+                        Modifier.padding(24.dp).background(Color.Red, RoundedCornerShape(6.dp))
+                    },
+                ),
         )
         Row(Modifier.weight(1f), horizontalArrangement = Arrangement.Center) {
             ToggleIcon(R.drawable.ic_tune, "专业参数", isProPanelOpen, onToggleProPanel)

@@ -53,13 +53,13 @@ final class CameraViewModel: ObservableObject {
     // 指导
     @Published private(set) var advice: Advice?
     @Published private(set) var histogram: [Double] = []
-    @Published var goal: ShootingGoal = .auto {
-        didSet {
-            engine.goal = goal
-            stabilizer.reset()
-            advice = nil
-        }
-    }
+    @Published private(set) var goal: ShootingGoal = .auto
+    /// 合影倒计时的总秒数。
+    @Published private(set) var timerSeconds = 10
+    /// 倒计时还剩几秒，nil 表示没在倒计时。
+    @Published private(set) var countdown: Int?
+    /// 模式说明或拍摄进度，显示在画面下方。
+    @Published private(set) var note: String?
     @Published var isVoiceOn = true {
         didSet { if !isVoiceOn { voice.stop() } }
     }
@@ -78,10 +78,13 @@ final class CameraViewModel: ObservableObject {
     @Published private(set) var isWhiteBalanceManual = false
     @Published private(set) var temperature: Double = 5500
 
-    /// RAW 和手动曝光时不使用闪光灯，按钮也一起隐藏。
+    /// RAW、手动曝光和高速连拍时不使用闪光灯，按钮也一起隐藏。
     var isFlashAvailable: Bool {
-        capabilities.supportsFlash && !isRAWOn && !isExposureManual
+        capabilities.supportsFlash && !usesRAW && !isExposureManual && !goal.style.isRapid
     }
+
+    var isRAWAvailable: Bool { capabilities.supportsRAW && !goal.style.isRapid }
+    private var usesRAW: Bool { isRAWOn && isRAWAvailable }
 
     let previewView = PreviewView()
     let motion = MotionMonitor()
@@ -94,6 +97,9 @@ final class CameraViewModel: ObservableObject {
     private var rotationCoordinator: AVCaptureDevice.RotationCoordinator?
     private var rotationObservations: [NSKeyValueObservation] = []
     private var lastBackLens: LensOption?
+    private var captureTask: Task<Void, Never>?
+    private var hintTask: Task<Void, Never>?
+    private var slowestShutter = ActionShutter.fast
     private let successHaptic = UINotificationFeedbackGenerator()
 
     init() {
@@ -140,23 +146,63 @@ final class CameraViewModel: ObservableObject {
     }
 
     func stop() {
+        cancelCountdown()
         UIApplication.shared.isIdleTimerDisabled = false
         service.stop()
         motion.stop()
         voice.stop()
-        stabilizer.reset()
-        advice = nil
+        clearAdvice()
+    }
+
+    // MARK: - 模式
+
+    func setGoal(_ goal: ShootingGoal) {
+        guard !isCapturing, goal != self.goal else { return }
+        cancelCountdown()
+        voice.stop()
+        self.goal = goal
+        engine.goal = goal
+        clearAdvice()
+        applyShutterLimit()
+        // 从连拍模式回到 RAW 时，RAW 不支持变焦。
+        if usesRAW { setZoom(1) }
+        showHint(goal)
+    }
+
+    func toggleTimer() {
+        guard !isCapturing, countdown == nil else { return }
+        timerSeconds = timerSeconds == 10 ? 3 : 10
+    }
+
+    private func applyShutterLimit() {
+        slowestShutter = ActionShutter.fast
+        service.setSlowestShutter(goal == .action ? slowestShutter : nil)
+    }
+
+    private func adjustShutterLimit(brightness: Double) {
+        guard goal == .action, !isExposureManual else { return }
+        let limit = ActionShutter.limit(
+            current: slowestShutter,
+            brightness: brightness,
+            iso: iso,
+            maxISO: capabilities.isoRange.upperBound
+        )
+        guard limit != slowestShutter else { return }
+        slowestShutter = limit
+        service.setSlowestShutter(limit)
     }
 
     // MARK: - 镜头
 
     func select(_ lens: LensOption) {
         guard lens != currentLens, !isCapturing else { return }
+        cancelCountdown()
         service.use(lens)
     }
 
     func flipCamera() {
         guard !isCapturing, let currentLens else { return }
+        cancelCountdown()
         if currentLens.isFront {
             if let back = lastBackLens ?? lenses.first { service.use(back) }
         } else if let front = LensOption.frontLens() {
@@ -177,8 +223,8 @@ final class CameraViewModel: ObservableObject {
         isWhiteBalanceManual = false
         if !capabilities.supportsRAW { isRAWOn = false }
         if !capabilities.supportsFlash { isFlashOn = false }
-        stabilizer.reset()
-        advice = nil
+        clearAdvice()
+        applyShutterLimit()
 
         observeRotation(of: lens)
     }
@@ -220,12 +266,13 @@ final class CameraViewModel: ObservableObject {
     // MARK: - 构图指导
 
     private func handle(_ findings: FrameFindings, iso: Double, shutter: Double) {
-        guard !isCapturing, let currentLens else { return }
+        guard !isCapturing, countdown == nil, let currentLens else { return }
         histogram = findings.light?.histogram ?? []
         if !isExposureManual {
             self.iso = iso
             self.shutter = shutter
         }
+        if let light = findings.light { adjustShutterLimit(brightness: light.mean) }
 
         // 画面是 4:3，竖着拿时长边是纵向。
         let longSide = capabilities.tanHalfLongSide / zoom
@@ -235,6 +282,7 @@ final class CameraViewModel: ObservableObject {
             tiltDegrees: motion.attitude?.tilt,
             pitchDegrees: currentLens.isFront ? nil : motion.attitude?.pitch,
             tanHalfVerticalFOV: findings.isLandscape ? longSide * 0.75 : longSide,
+            shake: motion.shake,
             light: findings.light
         )
         let judgement = engine.advise(scene, previous: stabilizer.current?.kind)
@@ -244,22 +292,20 @@ final class CameraViewModel: ObservableObject {
         if output.changed, output.advice.kind == .perfect {
             successHaptic.notificationOccurred(.success)
         }
-        if output.shouldSpeak, isVoiceOn {
-            voice.say(output.advice.spoken)
-        }
+        if output.shouldSpeak { say(output.advice.spoken) }
     }
 
     // MARK: - 参数
 
     func toggleRAW() {
-        guard capabilities.supportsRAW else { return }
+        guard isRAWAvailable, !isCapturing else { return }
         isRAWOn.toggle()
         if isRAWOn { setZoom(1) }
     }
 
     func setZoom(_ value: Double) {
         // RAW 记录的是传感器原始数据，不做数码变焦。
-        let upper = isRAWOn ? 1 : max(1, capabilities.maxZoom)
+        let upper = usesRAW ? 1 : max(1, capabilities.maxZoom)
         zoom = min(max(value, 1), upper)
         service.setZoom(zoom)
     }
@@ -333,33 +379,146 @@ final class CameraViewModel: ObservableObject {
 
     // MARK: - 拍照
 
+    /// 拍照；正在倒计时就取消。
     func capture() {
+        if countdown != nil {
+            cancelCountdown()
+            return
+        }
         guard !isCapturing, currentLens != nil else { return }
-        isCapturing = true
         voice.stop()
-        let options = CaptureOptions(
-            raw: isRAWOn,
-            flash: isFlashOn && isFlashAvailable ? .on : .off,
-            manualExposure: isExposureManual
-        )
-        service.capture(options) { [weak self] result in
-            Task { @MainActor in await self?.finishCapture(result) }
+        clearAdvice()
+
+        let style = goal.style
+        if style == .timer {
+            countdown = timerSeconds
+        } else {
+            isCapturing = true
+        }
+        captureTask = Task {
+            if style == .timer {
+                await countDown()
+                if Task.isCancelled { return }
+                countdown = nil
+                isCapturing = true
+            }
+            let shot = await shoot(style)
+            // 照片数据已经拿到，保存期间就可以继续取景。
+            isCapturing = false
+            setNote(nil)
+            await save(shot, style: style)
         }
     }
 
-    private func finishCapture(_ result: Result<CapturedPhoto, Error>) async {
-        // 照片数据已经拿到，保存期间就可以继续取景。
-        isCapturing = false
-        do {
-            let photo = try result.get()
-            try await PhotoSaver.save(photo)
-            if let data = photo.processed ?? photo.raw, let image = UIImage(data: data) {
-                let preview = await image.byPreparingThumbnail(ofSize: PhotoPreview.size(for: image.size))
-                latestPhoto = preview ?? image
-                thumbnail = await image.byPreparingThumbnail(ofSize: CGSize(width: 160, height: 160))
+    private func countDown() async {
+        setNote("再按一次快门可以取消")
+        for second in stride(from: timerSeconds, to: 0, by: -1) {
+            countdown = second
+            if second <= 3 {
+                say(["一", "二", "三"][second - 1])
+            } else if second == timerSeconds {
+                say("\(second)秒后拍，大家看镜头")
             }
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            if Task.isCancelled { return }
+        }
+    }
+
+    private func cancelCountdown() {
+        guard countdown != nil else { return }
+        captureTask?.cancel()
+        voice.stop()
+        countdown = nil
+        setNote(nil)
+    }
+
+    private struct Shot {
+        var photos: [CapturedPhoto] = []
+        var failure: Error?
+    }
+
+    /// 连着拍几张。中途失败时，保留已经拍到的。
+    private func shoot(_ style: CaptureStyle) async -> Shot {
+        let options = CaptureOptions(
+            raw: usesRAW,
+            flash: isFlashOn && isFlashAvailable ? .on : .off,
+            manualExposure: isExposureManual,
+            style: style
+        )
+        if style == .night { say("拿稳，别动") }
+
+        var shot = Shot()
+        for index in 1...style.shots {
+            if style == .night {
+                setNote("拿稳别动 \(index)/\(style.shots)")
+            } else if style.shots > 1 {
+                setNote("连拍 \(index)/\(style.shots)")
+            }
+            do {
+                shot.photos.append(try await service.capture(options))
+            } catch {
+                shot.failure = error
+                break
+            }
+        }
+
+        let frames = shot.photos.compactMap(\.processed)
+        if style == .night, !frames.isEmpty {
+            setNote("可以放下手机了，正在合成")
+            say("好了")
+            let merged = await Task.detached(priority: .userInitiated) { NightPhoto.merge(frames) }.value
+            // 少拍几张也能合成，不算失败。
+            shot = Shot(photos: [CapturedPhoto(processed: merged ?? frames[0])])
+        }
+        return shot
+    }
+
+    private func save(_ shot: Shot, style: CaptureStyle) async {
+        do {
+            for photo in shot.photos { try await PhotoSaver.save(photo) }
+            if let last = shot.photos.last { await showLatest(last) }
+            if let failure = shot.failure { throw failure }
+            if style == .burst || style == .timer { say("拍好了\(style.shots)张，挑最好的留下") }
         } catch {
             errorMessage = error.localizedDescription
         }
     }
+
+    private func showLatest(_ photo: CapturedPhoto) async {
+        guard let data = photo.processed ?? photo.raw, let image = UIImage(data: data) else { return }
+        let preview = await image.byPreparingThumbnail(ofSize: PhotoPreview.size(for: image.size))
+        latestPhoto = preview ?? image
+        thumbnail = await image.byPreparingThumbnail(ofSize: CGSize(width: 160, height: 160))
+    }
+
+    // MARK: - 说话和屏幕提示
+
+    private func say(_ text: String) {
+        if isVoiceOn { voice.say(text) }
+    }
+
+    /// 画面下方的一行字。拍摄进度会一直显示到拍完，模式说明过几秒自动消失。
+    private func setNote(_ text: String?) {
+        hintTask?.cancel()
+        note = text
+    }
+
+    private func showHint(_ goal: ShootingGoal) {
+        setNote(goal.hint)
+        guard let hint = goal.hint else { return }
+        say(hint)
+        // 先把模式说明讲完，再开始提示构图。
+        if isVoiceOn { stabilizer.holdSpeech(now: CACurrentMediaTime(), seconds: Self.hintSeconds) }
+        hintTask = Task {
+            try? await Task.sleep(nanoseconds: UInt64(Self.hintSeconds * 1_000_000_000))
+            if !Task.isCancelled { note = nil }
+        }
+    }
+
+    private func clearAdvice() {
+        stabilizer.reset()
+        advice = nil
+    }
+
+    private static let hintSeconds = 5.0
 }

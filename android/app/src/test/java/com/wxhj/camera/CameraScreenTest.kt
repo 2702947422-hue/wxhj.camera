@@ -13,6 +13,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import com.wxhj.camera.camera.CameraCapabilities
 import com.wxhj.camera.camera.WhiteBalance
 import com.wxhj.camera.composition.Advice
@@ -83,7 +84,7 @@ class CameraScreenTest {
         show(state)
         compose.onNodeWithText("退后一点，把脚拍进来").assertIsDisplayed()
         compose.onNodeWithContentDescription("拍照").performClick()
-        compose.onNodeWithText("风景").performClick()
+        compose.onNodeWithText("风景").performScrollTo().performClick()
         compose.onNodeWithText("2×").performClick()
         assertEquals(listOf("capture", "goal SCENERY", "zoom 2.0"), actions.log)
         screenshot("portrait")
@@ -115,6 +116,35 @@ class CameraScreenTest {
     }
 
     @Test
+    fun groupCountdown() {
+        show(
+            state.copy(goal = ShootingGoal.GROUP, advice = null, countdown = 7, note = "再按一次快门可以取消"),
+            tilt = 0.0,
+        )
+        compose.onNodeWithText("7").assertIsDisplayed()
+        compose.onNodeWithContentDescription("倒计时 10 秒").performClick()
+        compose.onNodeWithContentDescription("取消倒计时").performClick()
+        assertEquals(listOf("timer", "capture"), actions.log)
+        screenshot("group_countdown")
+    }
+
+    @Test
+    fun nightHidesFlashAndRaw() {
+        show(state.copy(goal = ShootingGoal.NIGHT, note = ShootingGoal.NIGHT.hint))
+        compose.onNodeWithContentDescription("闪光灯").assertDoesNotExist()
+        compose.onNodeWithContentDescription("RAW 格式").assertDoesNotExist()
+        screenshot("night")
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h640dp-xhdpi")
+    fun lastModeScrollsIntoViewOnSmallPhone() {
+        show(state.copy(goal = ShootingGoal.FLAT_LAY, note = ShootingGoal.FLAT_LAY.hint, quarterTurns = 1))
+        compose.onNodeWithText("俯拍").assertIsDisplayed()
+        screenshot("flat_lay_small")
+    }
+
+    @Test
     fun tappingThumbnailOpensPhoto() {
         show(state.copy(hasPhoto = true))
         compose.onNodeWithContentDescription("查看照片").performClick()
@@ -138,6 +168,7 @@ private class RecordingActions : CameraActions {
     val log = mutableListOf<String>()
 
     override fun setGoal(goal: ShootingGoal) = record("goal $goal")
+    override fun toggleTimer() = record("timer")
     override fun toggleVoice() = record("voice")
     override fun toggleGrid() = record("grid")
     override fun toggleFlash() = record("flash")

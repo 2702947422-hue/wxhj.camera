@@ -19,6 +19,12 @@ data class CameraUiState(
     val advice: Advice? = null,
     val histogram: List<Float> = emptyList(),
     val goal: ShootingGoal = ShootingGoal.AUTO,
+    /** 合影倒计时的总秒数。 */
+    val timerSeconds: Int = 10,
+    /** 倒计时还剩几秒，null 表示没在倒计时。 */
+    val countdown: Int? = null,
+    /** 模式说明或拍摄进度，显示在画面下方。 */
+    val note: String? = null,
     val isVoiceOn: Boolean = true,
 
     val isFlashOn: Boolean = false,
@@ -33,8 +39,9 @@ data class CameraUiState(
     val focus: Double? = null,
     val whiteBalance: WhiteBalance = WhiteBalance.AUTO,
 ) {
-    /** 手动曝光时闪光灯不起作用，按钮也一起隐藏。 */
-    val isFlashAvailable get() = capabilities.supportsFlash && !isExposureManual
+    /** 手动曝光和高速连拍时闪光灯不起作用，按钮也一起隐藏。 */
+    val isFlashAvailable get() = capabilities.supportsFlash && !isExposureManual && !goal.style.isRapid
+    val isRawAvailable get() = capabilities.supportsRaw && !goal.style.isRapid
 }
 
 enum class ProParameter(val title: String) {
@@ -48,6 +55,7 @@ enum class ProParameter(val title: String) {
 /** 界面能触发的操作。 */
 interface CameraActions {
     fun setGoal(goal: ShootingGoal)
+    fun toggleTimer()
     fun toggleVoice()
     fun toggleGrid()
     fun toggleFlash()
@@ -61,6 +69,7 @@ interface CameraActions {
     fun setFocus(position: Double)
     fun setWhiteBalance(value: WhiteBalance)
     fun resetToAuto(parameter: ProParameter)
+    /** 拍照；正在倒计时就取消。 */
     fun capture()
     fun openLatestPhoto()
     fun dismissMessage()

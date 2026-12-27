@@ -44,6 +44,11 @@ class AdviceStabilizer(
         return Output(stable, speak, changed)
     }
 
+    /** 正在说别的话，这几秒先不要插嘴。 */
+    fun holdSpeech(now: Double, seconds: Double) {
+        lastSpokenAt = now + seconds - minimumGap
+    }
+
     fun reset() {
         current = null
         candidate = null

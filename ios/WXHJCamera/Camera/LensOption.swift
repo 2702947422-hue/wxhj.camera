@@ -91,6 +91,7 @@ struct CaptureOptions {
     var raw = false
     var flash: AVCaptureDevice.FlashMode = .off
     var manualExposure = false
+    var style: CaptureStyle = .single
 }
 
 enum CameraError: LocalizedError {

@@ -7,6 +7,7 @@ data class NormRect(val left: Double, val top: Double, val right: Double, val bo
     val width get() = right - left
     val height get() = bottom - top
     val centerX get() = (left + right) / 2
+    val centerY get() = (top + bottom) / 2
     val area get() = width * height
 
     fun union(other: NormRect) = NormRect(
@@ -50,16 +51,46 @@ data class SceneObservation(
     val pitchDegrees: Double? = null,
     /** 画面纵向视角一半的正切值，用来推算地平线位置。 */
     val tanHalfVerticalFov: Double? = null,
+    /** 手机晃动的速度，度每秒。没有陀螺仪时为 null。 */
+    val shake: Double? = null,
     val light: LightReading? = null,
 )
 
-enum class ShootingGoal(val title: String) {
+/** 按下快门后怎么拍。 */
+enum class CaptureStyle(val shots: Int) {
+    SINGLE(1),
+
+    /** 连拍几张合成一张，减少噪点。 */
+    NIGHT(5),
+
+    /** 高速快门连拍，每张都保存。 */
+    BURST(5),
+
+    /** 倒计时后连拍，每张都保存。 */
+    TIMER(3),
+    ;
+
+    /** 要拍得快的模式，相机会改用低延迟方式，不支持 RAW 和闪光灯。 */
+    val isRapid get() = this == NIGHT || this == BURST
+}
+
+enum class ShootingGoal(
+    val title: String,
+    val style: CaptureStyle = CaptureStyle.SINGLE,
+    /** 选中时告诉用户这个模式怎么用。 */
+    val hint: String? = null,
+) {
     AUTO("自动"),
+    NIGHT("夜景", CaptureStyle.NIGHT, "夜景模式，按下快门后拿稳别动，等几秒"),
     FULL_BODY("全身"),
     HALF_BODY("半身"),
     CLOSE_UP("特写"),
+    GROUP("合影", CaptureStyle.TIMER, "合影模式，倒计时后连拍三张，不怕有人闭眼"),
+    ACTION("抓拍", CaptureStyle.BURST, "抓拍模式，拍孩子、宠物和运动，一次连拍五张"),
     SCENERY("风景"),
+    ARCHITECTURE("建筑", hint = "建筑模式，手机端平，楼才不会往后倒"),
     FOOD("美食"),
+    FLAT_LAY("俯拍", hint = "俯拍模式，手机放平，正对下面拍文件或摆盘"),
 }
 
 enum class AdviceKind {
@@ -77,6 +108,9 @@ enum class AdviceKind {
     AIM_RIGHT,
     TURN_LEFT,
     TURN_RIGHT,
+    GATHER,
+    LAY_FLAT,
+    HOLD_STEADY,
     PERFECT,
 }
 

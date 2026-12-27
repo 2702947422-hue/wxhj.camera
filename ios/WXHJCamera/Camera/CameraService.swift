@@ -170,6 +170,21 @@ final class CameraService: NSObject, @unchecked Sendable {
         }
     }
 
+    /// 自动曝光时快门最慢放到多少秒，nil 表示由系统决定。
+    func setSlowestShutter(_ seconds: Double?) {
+        withDevice { device in
+            guard let seconds else {
+                device.activeMaxExposureDuration = .invalid
+                return
+            }
+            let format = device.activeFormat
+            var limit = CMTime(seconds: seconds, preferredTimescale: 1_000_000_000)
+            limit = CMTimeMaximum(limit, format.minExposureDuration)
+            limit = CMTimeMinimum(limit, format.maxExposureDuration)
+            device.activeMaxExposureDuration = limit
+        }
+    }
+
     func setManualExposure(iso: Double, shutter: Double) {
         withDevice { device in
             guard device.isExposureModeSupported(.custom) else { return }
@@ -271,6 +286,7 @@ final class CameraService: NSObject, @unchecked Sendable {
         if device.isWhiteBalanceModeSupported(.continuousAutoWhiteBalance) {
             device.whiteBalanceMode = .continuousAutoWhiteBalance
         }
+        device.activeMaxExposureDuration = .invalid
         device.setExposureTargetBias(0, completionHandler: nil)
         device.videoZoomFactor = max(1, device.minAvailableVideoZoomFactor)
         device.isSubjectAreaChangeMonitoringEnabled = false
@@ -313,6 +329,12 @@ final class CameraService: NSObject, @unchecked Sendable {
         }
     }
 
+    func capture(_ options: CaptureOptions) async throws -> CapturedPhoto {
+        try await withCheckedThrowingContinuation { continuation in
+            capture(options) { continuation.resume(with: $0) }
+        }
+    }
+
     private func photoSettings(for options: CaptureOptions, device: AVCaptureDevice) -> AVCapturePhotoSettings {
         let codec: AVVideoCodecType = photoOutput.availablePhotoCodecTypes.contains(.hevc) ? .hevc : .jpeg
         let processedFormat: [String: Any] = [AVVideoCodecKey: codec]
@@ -332,13 +354,20 @@ final class CameraService: NSObject, @unchecked Sendable {
 
         let settings = AVCapturePhotoSettings(format: processedFormat)
         // 手动曝光时不做多帧合成，拍出来的就是设定的参数。
-        settings.photoQualityPrioritization = options.manualExposure ? .speed : .quality
+        // 夜景靠我们自己合成多张，单张不用等系统做最慢的处理。
+        if options.manualExposure || options.style == .burst {
+            settings.photoQualityPrioritization = .speed
+        } else {
+            settings.photoQualityPrioritization = options.style == .night ? .balanced : .quality
+        }
         if !options.manualExposure, photoOutput.supportedFlashModes.contains(options.flash) {
             settings.flashMode = options.flash
         }
         // 日常照片最高用 2400 万像素，4800 万只留给 RAW，否则文件很大、拍得也慢。
+        // 连拍和夜景用 1200 万，拍得快，合成时也省内存。
+        let pixelLimit = options.style.isRapid ? 13_000_000 : 25_000_000
         let everyday = device.activeFormat.supportedMaxPhotoDimensions
-            .filter { $0.pixels <= 25_000_000 }
+            .filter { $0.pixels <= pixelLimit }
             .max { $0.pixels < $1.pixels }
         if let everyday { settings.maxPhotoDimensions = everyday }
         return settings

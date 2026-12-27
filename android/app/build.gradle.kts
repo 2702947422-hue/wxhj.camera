@@ -66,6 +66,7 @@ dependencies {
     implementation(libs.camera.camera2)
     implementation(libs.camera.lifecycle)
     implementation(libs.camera.view)
+    implementation(libs.androidx.exifinterface)
 
     // 模型打包在 App 里的版本，不依赖谷歌服务，国内手机也能用。
     implementation(libs.mlkit.face)

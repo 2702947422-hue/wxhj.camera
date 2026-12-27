@@ -25,19 +25,30 @@ struct DeviceAttitude: Equatable {
 final class MotionMonitor: ObservableObject {
     @Published private(set) var attitude: DeviceAttitude?
 
+    /// 手机晃动的速度，度每秒，已经平滑过。
+    private(set) var shake: Double?
+
     private let manager = CMMotionManager()
 
     func start() {
         guard manager.isDeviceMotionAvailable, !manager.isDeviceMotionActive else { return }
         manager.deviceMotionUpdateInterval = 1.0 / 20
         manager.startDeviceMotionUpdates(to: .main) { [weak self] motion, _ in
-            guard let gravity = motion?.gravity else { return }
+            guard let motion else { return }
+            let gravity = motion.gravity
+            let rate = motion.rotationRate
+            let speed = (rate.x * rate.x + rate.y * rate.y + rate.z * rate.z).squareRoot() * 180 / .pi
             let attitude = DeviceAttitude(gravityX: gravity.x, gravityY: gravity.y, gravityZ: gravity.z)
-            Task { @MainActor in self?.attitude = attitude }
+            Task { @MainActor in
+                guard let self else { return }
+                self.shake = self.shake.map { $0 * 0.8 + speed * 0.2 } ?? speed
+                self.attitude = attitude
+            }
         }
     }
 
     func stop() {
         manager.stopDeviceMotionUpdates()
+        shake = nil
     }
 }

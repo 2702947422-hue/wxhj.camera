@@ -8,6 +8,16 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class AdviceStabilizerTest {
+    @Test
+    fun staysQuietWhileTheModeIsExplained() {
+        val advice = Advice(AdviceKind.MOVE_CLOSER, "走近一点", "")
+        val stabilizer = AdviceStabilizer()
+        stabilizer.holdSpeech(now = 0.0, seconds = 5.0)
+        stabilizer.update(advice, 0.0)
+        assertEquals(false, stabilizer.update(advice, 4.0)?.shouldSpeak)
+        assertEquals(true, stabilizer.update(advice, 5.5)?.shouldSpeak)
+    }
+
     private val closer = Advice(AdviceKind.MOVE_CLOSER, "走近一点", "")
     private val back = Advice(AdviceKind.STEP_BACK, "退后一点", "")
     private val perfect = Advice(AdviceKind.PERFECT, "拍", "")

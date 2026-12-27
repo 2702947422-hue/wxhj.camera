@@ -72,7 +72,17 @@ struct CameraScreen: View {
                 ) { model.isFlashOn.toggle() }
             }
 
-            if model.capabilities.supportsRAW {
+            if model.goal.style == .timer {
+                Button { model.toggleTimer() } label: {
+                    Text("\(model.timerSeconds)秒")
+                        .font(.footnote.weight(.bold))
+                        .foregroundStyle(Color.yellow)
+                        .frame(width: 44, height: 44)
+                }
+                .accessibilityLabel("倒计时 \(model.timerSeconds) 秒")
+            }
+
+            if model.isRAWAvailable {
                 Button { model.toggleRAW() } label: {
                     Text("RAW")
                         .font(.footnote.weight(.bold))
@@ -97,10 +107,16 @@ struct CameraScreen: View {
                 .gesture(tapToFocus)
                 .simultaneousGesture(pinchToZoom)
 
+            if model.isCapturing {
+                Color.black.opacity(0.4).allowsHitTesting(false)
+            }
+
             GuideOverlay(
                 advice: model.advice,
                 isGridOn: model.isGridOn,
                 quarterTurns: model.quarterTurns,
+                countdown: model.countdown,
+                note: model.note,
                 motion: model.motion
             )
 
@@ -113,10 +129,6 @@ struct CameraScreen: View {
             }
 
             lensPicker.padding(.bottom, 10)
-
-            if model.isCapturing {
-                Color.black.opacity(0.4).allowsHitTesting(false)
-            }
         }
         .aspectRatio(3.0 / 4.0, contentMode: .fit)
         .clipped()
@@ -164,18 +176,32 @@ struct CameraScreen: View {
     // MARK: - 拍什么
 
     private var goalPicker: some View {
-        HStack(spacing: 0) {
-            ForEach(ShootingGoal.allCases) { goal in
-                Button { model.goal = goal } label: {
-                    Text(goal.title)
-                        .font(.subheadline.weight(model.goal == goal ? .bold : .regular))
-                        .foregroundStyle(model.goal == goal ? Color.yellow : Color.white)
-                        .frame(maxWidth: .infinity, minHeight: 40)
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 0) {
+                    ForEach(ShootingGoal.allCases) { goal in
+                        goalButton(goal)
+                    }
                 }
-                .accessibilityAddTraits(model.goal == goal ? .isSelected : [])
+                .padding(.horizontal, 8)
+            }
+            .onChange(of: model.goal) { _, goal in
+                withAnimation { proxy.scrollTo(goal.id, anchor: .center) }
             }
         }
-        .padding(.horizontal, 12)
+        .frame(height: 44)
+    }
+
+    private func goalButton(_ goal: ShootingGoal) -> some View {
+        let isSelected = model.goal == goal
+        return Button { model.setGoal(goal) } label: {
+            Text(goal.title)
+                .font(.subheadline.weight(isSelected ? .bold : .regular))
+                .foregroundStyle(isSelected ? Color.yellow : Color.white)
+                .padding(.horizontal, 12)
+                .frame(minHeight: 44)
+        }
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     // MARK: - 底部
@@ -183,20 +209,24 @@ struct CameraScreen: View {
     private var shutterRow: some View {
         HStack {
             Button { model.isViewingPhoto = true } label: { thumbnail }
-                .disabled(model.latestPhoto == nil || model.isCapturing)
+                .disabled(model.latestPhoto == nil || model.isCapturing || model.countdown != nil)
                 .accessibilityLabel("查看照片")
                 .frame(maxWidth: .infinity)
 
             Button { model.capture() } label: {
                 ZStack {
                     Circle().stroke(Color.white, lineWidth: 4).frame(width: 76, height: 76)
-                    Circle()
-                        .fill(model.advice?.kind == .perfect ? Color.green : Color.white)
-                        .frame(width: 62, height: 62)
+                    if model.countdown == nil {
+                        Circle()
+                            .fill(model.advice?.kind == .perfect ? Color.green : Color.white)
+                            .frame(width: 62, height: 62)
+                    } else {
+                        RoundedRectangle(cornerRadius: 6).fill(Color.red).frame(width: 28, height: 28)
+                    }
                 }
             }
             .disabled(model.isCapturing || model.currentLens == nil)
-            .accessibilityLabel("拍照")
+            .accessibilityLabel(model.countdown == nil ? "拍照" : "取消倒计时")
 
             HStack(spacing: 4) {
                 ToggleIcon(symbol: "slider.horizontal.3", label: "专业参数", isOn: isProPanelOpen) {

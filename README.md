@@ -2,7 +2,13 @@
 
 取景时用语音教你构图的专业相机：“退后一点，把脚拍进来”“低一点”“镜头往左一点”。iOS 和安卓各有一个原生版本，构图规则完全一致。
 
-- 拍摄类型：自动、全身、半身、特写、风景、美食
+- 11 种拍摄模式，每种的语音提示都不一样：
+  - 自动、全身、半身、特写、风景、美食
+  - 夜景：连拍 5 张合成一张，减少噪点、提亮暗部
+  - 合影：3 秒或 10 秒倒计时，连拍 3 张，会提醒大家靠拢
+  - 抓拍：快门优先保持在 1/500 秒，连拍 5 张
+  - 建筑：提醒把手机端平，楼不会往后倒
+  - 俯拍：提醒把手机放平，适合拍文件和摆盘
 - 专业参数：ISO、快门、对焦、白平衡、曝光补偿、RAW、直方图、水平线
 - 识别在手机本地完成，画面不上传
 
@@ -41,6 +47,8 @@
 | 想改什么 | 安卓 | iOS |
 |---|---|---|
 | 提示内容和触发条件 | `composition/CompositionEngine.kt` | `Composition/CompositionEngine.swift` |
+| 模式清单和说明 | `composition/SceneObservation.kt` | `Composition/SceneObservation.swift` |
+| 夜景合成 | `night/NightMerger.kt` | `Night/NightMerger.swift` |
 | 说话频率 | `composition/AdviceStabilizer.kt` | `Composition/AdviceStabilizer.swift` |
 | 语速 | `voice/VoiceCoach.kt` | `Voice/VoiceCoach.swift` |
 

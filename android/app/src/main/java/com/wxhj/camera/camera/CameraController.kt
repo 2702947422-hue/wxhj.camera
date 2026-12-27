@@ -24,6 +24,7 @@ import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
+import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
 import androidx.camera.core.resolutionselector.AspectRatioStrategy
 import androidx.camera.core.resolutionselector.ResolutionSelector
@@ -33,14 +34,17 @@ import androidx.camera.lifecycle.awaitInstance
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+import com.wxhj.camera.night.CapturedFrame
+import kotlinx.coroutines.suspendCancellableCoroutine
 import java.util.concurrent.Executor
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
 class CameraUnavailableException(message: String) : Exception(message)
+
+class CaptureFailedException(message: String) : Exception(message)
 
 /** 管理相机、手动参数和拍照。所有方法都在主线程调用。 */
 @OptIn(ExperimentalCamera2Interop::class)
@@ -65,6 +69,8 @@ class CameraController(
         view: PreviewView,
         isFront: Boolean,
         wantsRaw: Boolean,
+        /** 连拍时优先速度，否则优先画质。 */
+        isRapid: Boolean,
     ): CameraCapabilities {
         val provider = provider ?: ProcessCameraProvider.awaitInstance(context).also { provider = it }
         val selector = if (isFront) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
@@ -106,7 +112,13 @@ class CameraController(
         var failure: Exception? = null
         for (format in attempts) {
             val capture = ImageCapture.Builder()
-                .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
+                .setCaptureMode(
+                    if (isRapid) {
+                        ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY
+                    } else {
+                        ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY
+                    },
+                )
                 .setOutputFormat(format)
                 .setResolutionSelector(
                     ResolutionSelector.Builder()
@@ -247,26 +259,54 @@ class CameraController(
     // endregion
     // region 拍照
 
-    /** 照片存进系统相册。 */
-    fun capture(useFlash: Boolean, onSaved: () -> Unit, onError: (String) -> Unit) {
-        val capture = imageCapture ?: return onError("相机还没准备好，请稍等一下")
+    /** 拍一张，存进系统相册。存好才返回。 */
+    suspend fun takePhoto(useFlash: Boolean) {
+        val capture = readyCapture()
         capture.flashMode = if (useFlash) ImageCapture.FLASH_MODE_ON else ImageCapture.FLASH_MODE_OFF
 
-        val name = "IMG_" + SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date())
+        val name = photos.newName()
         val jpeg = outputOptions(name, "image/jpeg")
         val raw = outputOptions(name, PhotoStore.RAW_MIME_TYPE)
         val format = capture.outputFormat
-        val callback = SaveCallback(
-            expectedFiles = if (format == ImageCapture.OUTPUT_FORMAT_RAW_JPEG) 2 else 1,
-            onSaved = onSaved,
-            onError = onError,
-        )
-        when (format) {
-            ImageCapture.OUTPUT_FORMAT_RAW_JPEG -> capture.takePicture(raw, jpeg, mainExecutor, callback)
-            ImageCapture.OUTPUT_FORMAT_RAW -> capture.takePicture(raw, mainExecutor, callback)
-            else -> capture.takePicture(jpeg, mainExecutor, callback)
+        suspendCancellableCoroutine { continuation ->
+            val callback = SaveCallback(
+                expectedFiles = if (format == ImageCapture.OUTPUT_FORMAT_RAW_JPEG) 2 else 1,
+                onSaved = { continuation.resume(Unit) },
+                onError = { continuation.resumeWithException(CaptureFailedException(it)) },
+            )
+            when (format) {
+                ImageCapture.OUTPUT_FORMAT_RAW_JPEG -> capture.takePicture(raw, jpeg, mainExecutor, callback)
+                ImageCapture.OUTPUT_FORMAT_RAW -> capture.takePicture(raw, mainExecutor, callback)
+                else -> capture.takePicture(jpeg, mainExecutor, callback)
+            }
         }
     }
+
+    /** 拍一张，只放在内存里，用来合成夜景。 */
+    suspend fun takeFrame(): CapturedFrame {
+        val capture = readyCapture()
+        capture.flashMode = ImageCapture.FLASH_MODE_OFF
+        return suspendCancellableCoroutine { continuation ->
+            capture.takePicture(
+                mainExecutor,
+                object : ImageCapture.OnImageCapturedCallback() {
+                    override fun onCaptureSuccess(image: ImageProxy) {
+                        val frame = image.use {
+                            val buffer = it.planes[0].buffer
+                            CapturedFrame(ByteArray(buffer.remaining()).also(buffer::get), it.imageInfo.rotationDegrees)
+                        }
+                        continuation.resume(frame)
+                    }
+
+                    override fun onError(exception: ImageCaptureException) {
+                        continuation.resumeWithException(CaptureFailedException("没有拍成功：${exception.message}"))
+                    }
+                },
+            )
+        }
+    }
+
+    private fun readyCapture() = imageCapture ?: throw CaptureFailedException("相机还没准备好，请稍等一下")
 
     private fun outputOptions(name: String, mimeType: String): ImageCapture.OutputFileOptions {
         val values = ContentValues().apply {

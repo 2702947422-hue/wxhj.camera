@@ -1,6 +1,7 @@
 package com.wxhj.camera.camera
 
 import android.content.ContentUris
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -8,7 +9,11 @@ import android.net.Uri
 import android.provider.MediaStore
 import android.util.Size
 import com.wxhj.camera.R
+import java.io.File
 import java.io.IOException
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /** 读取本 App 拍过的照片。安卓 10 起，读自己存的照片不需要相册权限。 */
 class PhotoStore(private val context: Context) {
@@ -51,6 +56,29 @@ class PhotoStore(private val context: Context) {
     } catch (_: IOException) {
         // 有的手机解不开 RAW 的缩略图，照片本身没有问题。
         null
+    }
+
+    fun newName(): String = "IMG_" + SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date())
+
+    /** 把做好的 JPEG 存进系统相册。会写磁盘，不要在主线程调用。 */
+    fun save(jpeg: File) {
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, newName())
+            put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg")
+            put(MediaStore.MediaColumns.RELATIVE_PATH, folder)
+            // 写完之前别的应用看不到，不会出现半张照片。
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+        val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+            ?: throw IOException("相册没有响应")
+        try {
+            val stream = resolver.openOutputStream(uri) ?: throw IOException("相册没有响应")
+            stream.use { output -> jpeg.inputStream().use { it.copyTo(output) } }
+            resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+        } catch (e: IOException) {
+            resolver.delete(uri, null, null)
+            throw e
+        }
     }
 
     /** 用系统相册打开照片。 */

@@ -166,6 +166,76 @@ class CompositionEngineTest {
         assertEquals(AdviceKind.FIND_SUBJECT, kind(SceneObservation(), goal = ShootingGoal.FULL_BODY))
     }
 
+    // 夜景
+
+    private fun light(mean: Double) = LightReading(mean, highlightClip = 0.0)
+
+    @Test
+    fun nightAcceptsDarkScenes() {
+        val people = listOf(goodFullBody)
+        assertEquals(AdviceKind.PERFECT, kind(SceneObservation(people = people, light = light(0.06)), goal = ShootingGoal.NIGHT))
+        assertEquals(AdviceKind.MORE_LIGHT, kind(SceneObservation(people = people, light = light(0.01)), goal = ShootingGoal.NIGHT))
+    }
+
+    @Test
+    fun nightNeedsASteadyHand() {
+        val shaky = SceneObservation(people = listOf(goodFullBody), shake = 9.0)
+        assertEquals(AdviceKind.HOLD_STEADY, kind(shaky, goal = ShootingGoal.NIGHT))
+        assertEquals(AdviceKind.PERFECT, kind(shaky))
+        assertEquals(AdviceKind.PERFECT, kind(shaky.copy(shake = 1.5), goal = ShootingGoal.NIGHT))
+    }
+
+    // 合影
+
+    private fun member(midX: Double) = person(top = 0.3, bottom = 0.95, midX = midX, width = 0.2, head = 0.1, feet = true)
+
+    @Test
+    fun groupStandsCloseTogether() {
+        fun group(vararg x: Double) = kind(SceneObservation(people = x.map(::member)), goal = ShootingGoal.GROUP)
+        assertEquals(AdviceKind.PERFECT, group(0.25, 0.5, 0.75))
+        assertEquals(AdviceKind.GATHER, group(0.2, 0.8))
+        assertEquals(AdviceKind.STEP_BACK, group(0.1, 0.35, 0.6))
+        assertEquals(AdviceKind.FIND_SUBJECT, group(0.5))
+    }
+
+    // 抓拍
+
+    @Test
+    fun actionOnlyFixesBigProblems() {
+        fun action(scene: SceneObservation) = kind(scene, goal = ShootingGoal.ACTION)
+        val offCenter = NormRect(0.15, 0.3, 0.55, 0.7)
+        assertEquals(AdviceKind.PERFECT, action(SceneObservation(salient = offCenter, tiltDegrees = 8.0)))
+        assertEquals(AdviceKind.AIM_LEFT, action(SceneObservation(salient = NormRect(0.0, 0.3, 0.3, 0.7))))
+        assertEquals(AdviceKind.STEP_BACK, action(SceneObservation(salient = NormRect(0.05, 0.05, 0.95, 0.95))))
+        assertEquals(AdviceKind.MORE_LIGHT, action(SceneObservation(salient = offCenter, light = light(0.18))))
+    }
+
+    // 建筑
+
+    @Test
+    fun buildingsNeedALevelPhone() {
+        fun building(pitch: Double, tilt: Double = 0.0) =
+            kind(SceneObservation(tiltDegrees = tilt, pitchDegrees = pitch), goal = ShootingGoal.ARCHITECTURE)
+        assertEquals(AdviceKind.AIM_DOWN, building(pitch = 20.0))
+        assertEquals(AdviceKind.AIM_UP, building(pitch = -10.0))
+        assertEquals(AdviceKind.TURN_LEFT, building(pitch = 0.0, tilt = 2.0))
+        assertEquals(AdviceKind.PERFECT, building(pitch = 2.0, tilt = 1.0))
+    }
+
+    // 俯拍
+
+    @Test
+    fun flatLayLooksStraightDown() {
+        fun flat(subject: NormRect?, pitch: Double = -88.0) =
+            kind(SceneObservation(salient = subject, pitchDegrees = pitch), goal = ShootingGoal.FLAT_LAY)
+        val page = NormRect(0.15, 0.15, 0.85, 0.85)
+        assertEquals(AdviceKind.LAY_FLAT, flat(page, pitch = -60.0))
+        assertEquals(AdviceKind.PERFECT, flat(page))
+        assertEquals(AdviceKind.MOVE_CLOSER, flat(NormRect(0.4, 0.4, 0.6, 0.6)))
+        assertEquals(AdviceKind.AIM_UP, flat(NormRect(0.2, 0.0, 0.8, 0.5)))
+        assertEquals(AdviceKind.FIND_SUBJECT, flat(null))
+    }
+
     // 回差
 
     @Test

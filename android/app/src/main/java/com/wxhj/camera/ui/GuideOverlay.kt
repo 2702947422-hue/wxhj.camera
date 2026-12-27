@@ -20,12 +20,14 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -49,6 +51,8 @@ fun GuideOverlay(
     quarterTurns: Int,
     tilt: () -> Double?,
     modifier: Modifier = Modifier,
+    countdown: Int? = null,
+    note: String? = null,
 ) {
     BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
         val isSideways = quarterTurns % 2 == 1
@@ -63,6 +67,31 @@ fun GuideOverlay(
             if (advice != null) {
                 AdviceSymbol(advice.kind, Modifier.align(symbolAlignment(advice.kind)).padding(24.dp))
                 AdviceBubble(advice, Modifier.align(Alignment.TopCenter).padding(12.dp))
+            }
+            if (countdown != null) {
+                Text(
+                    countdown.toString(),
+                    Modifier.align(Alignment.Center),
+                    color = Color.White,
+                    fontSize = 120.sp,
+                    fontWeight = FontWeight.Bold,
+                    style = TextStyle(shadow = Shadow(Color.Black, blurRadius = 24f)),
+                )
+            }
+            if (note != null) {
+                Text(
+                    note,
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        // 下面留给变焦按钮。
+                        .padding(start = 12.dp, end = 12.dp, bottom = 68.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color.Black.copy(alpha = 0.6f))
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    color = Color.White,
+                    fontSize = 14.sp,
+                    textAlign = TextAlign.Center,
+                )
             }
         }
     }
@@ -131,7 +160,8 @@ private fun symbolAlignment(kind: AdviceKind) = when (kind) {
 private fun AdviceSymbol(kind: AdviceKind, modifier: Modifier) {
     val hasSymbol = when (kind) {
         AdviceKind.FIND_SUBJECT, AdviceKind.MORE_LIGHT, AdviceKind.TOO_BRIGHT,
-        AdviceKind.BACKLIT, AdviceKind.PERFECT -> false
+        AdviceKind.BACKLIT, AdviceKind.GATHER, AdviceKind.LAY_FLAT,
+        AdviceKind.HOLD_STEADY, AdviceKind.PERFECT -> false
         else -> true
     }
     if (!hasSymbol) return

@@ -73,27 +73,82 @@ struct SceneObservation: Equatable {
     var pitchDegrees: Double?
     /// 画面纵向视角一半的正切值，用来推算地平线位置。
     var tanHalfVerticalFOV: Double?
+    /// 手机晃动的速度，度每秒。没有陀螺仪时为 nil。
+    var shake: Double?
     var light: LightReading?
+}
+
+/// 按下快门后怎么拍。
+enum CaptureStyle {
+    case single
+    /// 连拍几张合成一张，减少噪点。
+    case night
+    /// 高速快门连拍，每张都保存。
+    case burst
+    /// 倒计时后连拍，每张都保存。
+    case timer
+
+    var shots: Int {
+        switch self {
+        case .single: return 1
+        case .night, .burst: return 5
+        case .timer: return 3
+        }
+    }
+
+    /// 要拍得快的模式，不支持 RAW 和闪光灯。
+    var isRapid: Bool { self == .night || self == .burst }
 }
 
 enum ShootingGoal: String, CaseIterable, Identifiable {
     case auto
+    case night
     case fullBody
     case halfBody
     case closeUp
+    case group
+    case action
     case scenery
+    case architecture
     case food
+    case flatLay
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .auto: return "自动"
+        case .night: return "夜景"
         case .fullBody: return "全身"
         case .halfBody: return "半身"
         case .closeUp: return "特写"
+        case .group: return "合影"
+        case .action: return "抓拍"
         case .scenery: return "风景"
+        case .architecture: return "建筑"
         case .food: return "美食"
+        case .flatLay: return "俯拍"
+        }
+    }
+
+    var style: CaptureStyle {
+        switch self {
+        case .night: return .night
+        case .action: return .burst
+        case .group: return .timer
+        default: return .single
+        }
+    }
+
+    /// 选中时告诉用户这个模式怎么用。
+    var hint: String? {
+        switch self {
+        case .night: return "夜景模式，按下快门后拿稳别动，等几秒"
+        case .group: return "合影模式，倒计时后连拍三张，不怕有人闭眼"
+        case .action: return "抓拍模式，拍孩子、宠物和运动，一次连拍五张"
+        case .architecture: return "建筑模式，手机端平，楼才不会往后倒"
+        case .flatLay: return "俯拍模式，手机放平，正对下面拍文件或摆盘"
+        default: return nil
         }
     }
 }
@@ -113,6 +168,9 @@ enum AdviceKind: String, CaseIterable {
     case aimRight
     case turnLeft
     case turnRight
+    case gather
+    case layFlat
+    case holdSteady
     case perfect
 }
 
